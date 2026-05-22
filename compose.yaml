@@ -1,0 +1,33 @@
+services:
+    # ── Piper TTS (Python/Flask) ───────────────────────────────────────────────
+    tts:
+        build: ./tts
+        restart: unless-stopped
+        networks:
+            - internal
+        # Uncomment to call the TTS service directly from your host for debugging:
+        # ports:
+        #   - "8000:8000"
+
+    # ── Discord bot (Go) ──────────────────────────────────────────────────────
+    bot:
+        build: ./bot
+        restart: unless-stopped
+        depends_on:
+            tts:
+                condition: service_healthy # waits for /health to return 200
+        environment:
+            DISCORD_TOKEN: ${DISCORD_TOKEN}
+            TTS_URL: http://tts:8000
+            TTS_VOICE: ${TTS_VOICE:-sw_CD-lanfrica-medium}
+            DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+            PRESENCE_LISTEN_USER_ID: ${PRESENCE_LISTEN_USER_ID:-744165739740790867}
+            PRESENCE_LISTEN_NAME: ${PRESENCE_LISTEN_NAME:-rebel}
+            PRESENCE_MODE: ${PRESENCE_MODE:-streaming}
+            PRESENCE_STREAM_URL: ${PRESENCE_STREAM_URL:-https://www.twitch.tv/rebelgamingke}
+        networks:
+            - internal
+
+networks:
+    internal:
+        driver: bridge

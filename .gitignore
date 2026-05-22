@@ -1,0 +1,14 @@
+# secrets
+.env
+
+# Go build artifacts
+bot/bot
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Docker
+*.log
