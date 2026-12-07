@@ -2,3 +2,4 @@ piper-tts
 flask
 edge-tts
 numpy
+emoji

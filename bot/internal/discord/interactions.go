@@ -7,6 +7,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/danielkosgei/tooki/internal/embeds"
+	"github.com/danielkosgei/tooki/internal/speech"
 	"github.com/danielkosgei/tooki/internal/tts"
 )
 
@@ -26,7 +27,11 @@ func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 	case "unenroll":
 		b.handleEnroll(s, i, false)
 	case "voice":
-		b.handleVoice(s, i)
+		b.handleVoice(s, i, data)
+	case "skip":
+		b.handleSkip(s, i)
+	case "leave":
+		b.handleLeave(s, i)
 	default:
 		b.respondError(s, i, "Unknown command", "This command is not handled.")
 	}
@@ -63,9 +68,15 @@ func (b *Bot) handleSay(s *discordgo.Session, i *discordgo.InteractionCreate, da
 	}
 
 	ok := b.enqueue(i.GuildID, job{
-		text:           text,
-		engine:         b.resolveEngine(userID, optionString(data.Options, "engine")),
-		lang:           optionString(data.Options, "lang"),
+		req: tts.Request{
+			Text:    speech.ResolveMentions(text, i.GuildID, b),
+			Engine:  b.resolveEngine(userID, optionString(data.Options, "engine")),
+			Lang:    optionString(data.Options, "lang"),
+			Voice:   b.prefs.Voice(userID),
+			Speaker: speech.DisplayName(i.Member, i.User),
+		},
+		display:        text,
+		speakerID:      userID,
 		voiceChannelID: vs.ChannelID,
 		reply: interactionReply{
 			Token:         i.Token,
@@ -149,15 +160,68 @@ func (b *Bot) handleEnroll(s *discordgo.Session, i *discordgo.InteractionCreate,
 	})
 }
 
-func (b *Bot) handleVoice(s *discordgo.Session, i *discordgo.InteractionCreate) {
+func (b *Bot) handleVoice(s *discordgo.Session, i *discordgo.InteractionCreate, data discordgo.ApplicationCommandInteractionData) {
+	userID := userIDFromInteraction(i)
+	if userID == "" {
+		b.respondError(s, i, "Could not identify you", "Try the command again.")
+		return
+	}
+
+	choice := optionString(data.Options, "voice")
+	if choice != "" {
+		value := choice
+		if value == "default" {
+			value = ""
+		}
+		if value != "" && !tts.ValidVoice(value) {
+			b.respondError(s, i, "Unknown voice", "Pick **male** or **female**.")
+			return
+		}
+		if err := b.prefs.SetVoice(userID, value); err != nil {
+			log.Printf("[%s] save voice pref: %v", i.GuildID, err)
+			b.respondError(s, i, "Could not save", "Your choice could not be saved. Try again later.")
+			return
+		}
+	}
+
 	engines, err := b.tts.Health()
 	if err != nil {
 		log.Printf("[%s] tts health: %v", i.GuildID, err)
 	}
-	embed := embeds.VoiceInfo(b.tts.Engine(), b.prefs.Engine(userIDFromInteraction(i)), tts.Engines, engines)
+	embed := embeds.VoiceInfo(embeds.VoiceSettings{
+		DefaultEngine: b.tts.Engine(),
+		UserEngine:    b.prefs.Engine(userID),
+		UserVoice:     b.prefs.Voice(userID),
+		Enrolled:      b.prefs.Enrolled(userID),
+		Saved:         choice != "",
+	}, tts.Engines, engines)
+	b.respondEphemeral(s, i, embed)
+}
+
+func (b *Bot) handleSkip(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if b.skip(i.GuildID) {
+		b.respondEphemeral(s, i, embeds.Info("Skipped", "Stopped the current message."))
+		return
+	}
+	b.respondEphemeral(s, i, embeds.Info("Nothing to skip", "The bot is not reading anything right now."))
+}
+
+func (b *Bot) handleLeave(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if b.leave(i.GuildID) {
+		b.respondEphemeral(s, i, embeds.Info("Left the voice channel",
+			"Queue cleared. The bot joins again the next time someone speaks."))
+		return
+	}
+	b.respondEphemeral(s, i, embeds.Info("Not in voice", "The bot is not in a voice channel in this server."))
+}
+
+func (b *Bot) respondEphemeral(s *discordgo.Session, i *discordgo.InteractionCreate, embed *discordgo.MessageEmbed) {
 	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{embed}},
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{embed},
+			Flags:  discordgo.MessageFlagsEphemeral,
+		},
 	})
 }
 
@@ -244,7 +308,7 @@ func (b *Bot) registerCommands() error {
 	if err != nil {
 		return fmt.Errorf("register commands: %w", err)
 	}
-	log.Printf("slash commands ready: /say, /engine, /enroll, /unenroll, /voice (scope=%s)", scopeLabel(b.cfg.GuildID))
+	log.Printf("slash commands ready: /say, /engine, /voice, /enroll, /unenroll, /skip, /leave (scope=%s)", scopeLabel(b.cfg.GuildID))
 	return nil
 }
 

@@ -59,6 +59,22 @@ func commandDefinitions() []*discordgo.ApplicationCommand {
 			},
 		},
 		{
+			Name:        "voice",
+			Description: "Choose a male or female voice, or see the engines and your settings",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "voice",
+					Description: "Leave empty to see your current settings",
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{Name: "Male (Rafiki / Chilemba)", Value: "male"},
+						{Name: "Female (Zuri / Asilia)", Value: "female"},
+						{Name: "Server default", Value: "default"},
+					},
+				},
+			},
+		},
+		{
 			Name:        "enroll",
 			Description: "Read what you type in your voice channel's chat aloud, no /say needed",
 		},
@@ -67,8 +83,12 @@ func commandDefinitions() []*discordgo.ApplicationCommand {
 			Description: "Stop reading your voice channel chat messages aloud",
 		},
 		{
-			Name:        "voice",
-			Description: "Show the TTS engines and which ones are available",
+			Name:        "skip",
+			Description: "Stop the message being read right now",
+		},
+		{
+			Name:        "leave",
+			Description: "Clear the queue and make the bot leave the voice channel",
 		},
 	}
 }

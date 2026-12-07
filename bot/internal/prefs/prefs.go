@@ -15,6 +15,7 @@ import (
 // User is one user's saved settings.
 type User struct {
 	Engine   string `json:"engine,omitempty"`   // "" = server default
+	Voice    string `json:"voice,omitempty"`    // male | female, "" = server default
 	Enrolled bool   `json:"enrolled,omitempty"` // read their voice-channel chat aloud
 }
 
@@ -69,6 +70,18 @@ func (s *Store) Engine(userID string) string {
 // SetEngine saves the user's engine. An empty engine clears the choice.
 func (s *Store) SetEngine(userID, engine string) error {
 	return s.update(userID, func(u *User) { u.Engine = engine })
+}
+
+// Voice returns the user's voice (male or female), or "" for the default.
+func (s *Store) Voice(userID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.users[userID].Voice
+}
+
+// SetVoice saves the user's voice. An empty voice clears the choice.
+func (s *Store) SetVoice(userID, voice string) error {
+	return s.update(userID, func(u *User) { u.Voice = voice })
 }
 
 // Enrolled reports whether the user's voice-channel chat messages are read aloud.

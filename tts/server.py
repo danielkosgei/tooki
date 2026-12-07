@@ -1,11 +1,21 @@
 """
-TTS gateway: cleans text, splits it into Swahili/English sentences and hands
-them to an engine (see engines.py). If edge fails, Piper is used instead.
+TTS gateway: turns a Discord message into Swahili/English sentences (see
+textproc.py) and hands them to an engine (see engines.py). If edge fails,
+Piper is used instead.
 
 Routes
 ------
 GET  /health  →  JSON status + engine availability
-POST /tts     →  JSON { "text": "...", "engine": "edge|piper", "lang": "auto|sw|en" }
+POST /tts     →  JSON {
+                   "text": "...",                      message text, mentions already named
+                   "engine": "edge|piper",
+                   "lang": "auto|sw|en",
+                   "voice": "male|female",            edge only
+                   "speaker": "Danny",                optional: adds "Danny said,"
+                   "reply_to": "Brian",               optional: "Danny replied to Brian,"
+                   "attachments": [{"kind": "image|gif|video|audio|voice|file|sticker",
+                                    "name": "..."}]
+                 }
               ←  audio (audio/mpeg from edge, audio/wav from piper)
                  X-TTS-Engine: the engine that actually produced the audio
                  X-TTS-Fallback: the reason, when edge failed and piper was used
@@ -19,7 +29,7 @@ import time
 from flask import Flask, jsonify, request, send_file
 
 import textproc
-from engines import ENGINES, EngineError
+from engines import ENGINES, VOICES, EngineError
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 
@@ -55,10 +65,6 @@ def health():
 def tts():
     data = request.get_json(force=True, silent=True) or {}
 
-    text = textproc.clean(data.get("text") or "")
-    if not text:
-        return jsonify({"error": "Nothing speakable in 'text'"}), 400
-
     engine_name = (data.get("engine") or DEFAULT_ENGINE).lower()
     engine = ENGINES.get(engine_name)
     if engine is None:
@@ -68,12 +74,30 @@ def tts():
     if lang not in ("auto", *textproc.LANGS):
         return jsonify({"error": f"Unknown lang '{lang}' (use auto, sw or en)"}), 400
 
-    segments = textproc.segment(text, lang=lang, default=DEFAULT_LANG)
+    voice = (data.get("voice") or "").lower()
+    if voice and voice not in VOICES:
+        return jsonify({"error": f"Unknown voice '{voice}' (use male or female)"}), 400
+
+    attachments = data.get("attachments") or []
+    if not isinstance(attachments, list) or not all(isinstance(a, dict) for a in attachments):
+        return jsonify({"error": "'attachments' must be a list of objects"}), 400
+
+    segments = textproc.prepare(
+        str(data.get("text") or ""),
+        lang=lang,
+        default=DEFAULT_LANG,
+        speaker=str(data.get("speaker") or ""),
+        reply_to=str(data.get("reply_to") or ""),
+        attachments=attachments,
+    )
+    if not segments:
+        return jsonify({"error": "Nothing speakable in the message"}), 400
+    spoken = " ".join(s.text for s in segments)
 
     started = time.monotonic()
     fallback_reason = ""
     try:
-        audio, mimetype = engine.synthesize(segments)
+        audio, mimetype = engine.synthesize(segments, voice)
     except Exception as exc:  # noqa: BLE001
         backup = FALLBACK.get(engine_name)
         if backup is None:
@@ -85,15 +109,15 @@ def tts():
         log.warning("%s failed (%s), falling back to %s", engine_name, exc, backup)
         engine_name = backup
         try:
-            audio, mimetype = ENGINES[backup].synthesize(segments)
+            audio, mimetype = ENGINES[backup].synthesize(segments, voice)
         except Exception as exc2:  # noqa: BLE001
             log.exception("Fallback synthesis failed (%s)", backup)
             return jsonify({"error": f"{fallback_reason}; {backup} also failed: {exc2}"}), 500
 
     log.info(
-        "%s: %d chars, langs=%s, %.2fs",
+        "%s: %r langs=%s, %.2fs",
         engine_name,
-        len(text),
+        spoken[:120],
         "+".join(s.lang for s in segments),
         time.monotonic() - started,
     )

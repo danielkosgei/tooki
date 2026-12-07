@@ -1,6 +1,6 @@
 """
 TTS engines. Each engine turns a list of language-tagged segments into one
-audio clip and returns (bytes, mimetype). The bot pipes whatever it gets
+audio clip and returns (bytes, mimetype). `voice` is "male" or "female". The bot pipes whatever it gets
 through ffmpeg, so WAV and MP3 are both fine.
 
   edge   Microsoft Edge "Read Aloud" Kenyan voices  (free, unofficial, online)
@@ -16,6 +16,10 @@ import wave
 import numpy as np
 
 from textproc import EN, SW, Segment, merge
+
+MALE = "male"
+FEMALE = "female"
+VOICES = (MALE, FEMALE)
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +112,8 @@ class PiperEngine:
             except Exception as exc:  # noqa: BLE001: warm-up is best effort
                 log.warning("Could not pre-load Piper voice %s: %s", name, exc)
 
-    def synthesize(self, segments: list[Segment]) -> tuple[bytes, str]:
+    def synthesize(self, segments: list[Segment], voice: str = "") -> tuple[bytes, str]:
+        # Piper has one voice per language here, so `voice` is ignored.
         clips = []
         for seg in merge(segments):
             buf = io.BytesIO()
@@ -132,15 +137,23 @@ class EdgeEngine:
 
     def __init__(self) -> None:
         self.voices = {
-            SW: os.environ.get("EDGE_VOICE_SW", "sw-KE-RafikiNeural"),
-            EN: os.environ.get("EDGE_VOICE_EN", "en-KE-ChilembaNeural"),
+            MALE: {
+                SW: os.environ.get("EDGE_VOICE_SW_MALE", "sw-KE-RafikiNeural"),
+                EN: os.environ.get("EDGE_VOICE_EN_MALE", "en-KE-ChilembaNeural"),
+            },
+            FEMALE: {
+                SW: os.environ.get("EDGE_VOICE_SW_FEMALE", "sw-KE-ZuriNeural"),
+                EN: os.environ.get("EDGE_VOICE_EN_FEMALE", "en-KE-AsiliaNeural"),
+            },
         }
+        self.default_voice = os.environ.get("DEFAULT_VOICE", MALE)
         self.rate = os.environ.get("EDGE_RATE", "+0%")
         # Give up quickly so the Piper fallback kicks in instead of a long wait.
         self.timeout = float(os.environ.get("EDGE_TIMEOUT", "15"))
 
     def available(self) -> tuple[bool, str]:
-        return True, "sw=%s en=%s" % (self.voices[SW], self.voices[EN])
+        m, f = self.voices[MALE], self.voices[FEMALE]
+        return True, "male %s / %s, female %s / %s" % (m[SW], m[EN], f[SW], f[EN])
 
     async def _one(self, text: str, voice: str) -> bytes:
         import edge_tts
@@ -151,13 +164,14 @@ class EdgeEngine:
                 out += chunk["data"]
         return bytes(out)
 
-    async def _all(self, segments: list[Segment]) -> list[bytes]:
-        jobs = asyncio.gather(*(self._one(s.text, self.voices[s.lang]) for s in segments))
+    async def _all(self, segments: list[Segment], voice: str) -> list[bytes]:
+        voices = self.voices.get(voice) or self.voices.get(self.default_voice) or self.voices[MALE]
+        jobs = asyncio.gather(*(self._one(s.text, voices[s.lang]) for s in segments))
         return await asyncio.wait_for(jobs, timeout=self.timeout)
 
-    def synthesize(self, segments: list[Segment]) -> tuple[bytes, str]:
+    def synthesize(self, segments: list[Segment], voice: str = "") -> tuple[bytes, str]:
         try:
-            clips = asyncio.run(self._all(merge(segments)))
+            clips = asyncio.run(self._all(merge(segments), voice))
         except TimeoutError as exc:
             raise EngineError(f"edge-tts timed out after {self.timeout:g}s") from exc
         except Exception as exc:  # noqa: BLE001: surface any upstream failure

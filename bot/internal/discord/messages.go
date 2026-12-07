@@ -5,6 +5,9 @@ import (
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
+
+	"github.com/danielkosgei/tooki/internal/speech"
+	"github.com/danielkosgei/tooki/internal/tts"
 )
 
 // maxChatRunes caps how much of a chat message is read aloud (same as /say).
@@ -27,17 +30,34 @@ func (b *Bot) onMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	text := strings.TrimSpace(m.ContentWithMentionsReplaced())
-	if text == "" {
-		return // attachments, stickers or embeds only
-	}
+	text := strings.TrimSpace(speech.ResolveMentions(m.Content, m.GuildID, b))
 	if r := []rune(text); len(r) > maxChatRunes {
 		text = string(r[:maxChatRunes])
 	}
+	attachments := speech.Attachments(m.Message)
+	if text == "" && len(attachments) == 0 {
+		return // e.g. an embed-only message
+	}
+
+	var replyTo string
+	if ref := m.ReferencedMessage; ref != nil && ref.Author != nil {
+		replyTo = b.MemberName(m.GuildID, ref.Author.ID)
+		if replyTo == "" {
+			replyTo = speech.DisplayName(nil, ref.Author)
+		}
+	}
 
 	ok := b.enqueue(m.GuildID, job{
-		text:           text,
-		engine:         b.resolveEngine(m.Author.ID, ""),
+		req: tts.Request{
+			Text:        text,
+			Engine:      b.resolveEngine(m.Author.ID, ""),
+			Voice:       b.prefs.Voice(m.Author.ID),
+			Speaker:     speech.DisplayName(m.Member, m.Author),
+			ReplyTo:     replyTo,
+			Attachments: attachments,
+		},
+		display:        text,
+		speakerID:      m.Author.ID,
 		voiceChannelID: vs.ChannelID,
 		message:        sourceMessage{ChannelID: m.ChannelID, MessageID: m.ID},
 	})

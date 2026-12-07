@@ -2,6 +2,7 @@ package discord
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -13,6 +14,10 @@ import (
 	"github.com/danielkosgei/tooki/internal/tts"
 	"github.com/danielkosgei/tooki/internal/voice"
 )
+
+// repeatNameAfter is how long the same person can keep talking before their
+// name is said again. Replies always say both names.
+const repeatNameAfter = 2 * time.Minute
 
 type interactionReply struct {
 	Token         string
@@ -26,21 +31,32 @@ type sourceMessage struct {
 }
 
 type job struct {
-	text           string
-	engine         string // edge | piper (already resolved)
-	lang           string // auto | sw | en
+	req            tts.Request // what to say; Speaker is dropped if the name was just said
+	display        string      // text shown in the /say reply
+	speakerID      string      // Discord user ID of the speaker
 	voiceChannelID string
 	reply          interactionReply // set for /say
 	message        sourceMessage    // set for enrolled users' chat messages
 }
 
 // The bot stays in the voice channel once it has joined; it only moves when
-// someone speaks from a different channel in the same server.
+// someone speaks from a different channel in the same server, or on /leave.
 type guildState struct {
-	mu        sync.Mutex
+	mu        sync.Mutex // guards vc and channelID
 	vc        *discordgo.VoiceConnection
 	channelID string
 	queue     chan job
+
+	playMu      sync.Mutex
+	cancelPlay  context.CancelFunc // stops the message being spoken; nil when idle
+	lastSpeaker string
+	lastSpokeAt time.Time
+}
+
+func (b *Bot) guild(guildID string) *guildState {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.guilds[guildID]
 }
 
 // enqueue adds a job; returns false if the queue is full.
@@ -65,15 +81,29 @@ func (b *Bot) enqueue(guildID string, j job) bool {
 
 func (b *Bot) worker(guildID string, gs *guildState) {
 	for j := range gs.queue {
-		res, err := b.processJob(guildID, gs, j)
-		if err != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		gs.playMu.Lock()
+		gs.cancelPlay = cancel
+		gs.playMu.Unlock()
+
+		res, err := b.processJob(ctx, guildID, gs, j)
+
+		gs.playMu.Lock()
+		gs.cancelPlay = nil
+		gs.playMu.Unlock()
+		cancel()
+
+		switch {
+		case errors.Is(err, context.Canceled):
+			b.reportJob(guildID, j, embeds.Skipped(j.display), true)
+			log.Printf("[%s] skipped %q", guildID, j.display)
+		case err != nil:
 			log.Printf("[%s] %v", guildID, err)
 			b.reportJob(guildID, j, embeds.Error("Could not speak", err.Error()), false)
-			continue
+		default:
+			b.reportJob(guildID, j, embeds.Spoke(j.display, j.voiceChannelID, res.Engine, res.Fallback), true)
+			log.Printf("[%s] spoke %q in %s (engine=%s)", guildID, j.display, j.voiceChannelID, res.Engine)
 		}
-
-		b.reportJob(guildID, j, embeds.Spoke(j.text, j.voiceChannelID, res.Engine, res.Fallback), true)
-		log.Printf("[%s] spoke %q in %s (engine=%s lang=%s)", guildID, j.text, j.voiceChannelID, res.Engine, j.lang)
 	}
 }
 
@@ -91,27 +121,120 @@ func (b *Bot) reportJob(guildID string, j job, embed *discordgo.MessageEmbed, ok
 	}
 }
 
-func (b *Bot) processJob(guildID string, gs *guildState, j job) (tts.Result, error) {
+// announce reports whether to say who is speaking: always for replies,
+// otherwise when the speaker changed or has been quiet for a while.
+func (gs *guildState) announce(j job) bool {
+	if j.req.Speaker == "" {
+		return false
+	}
+	if j.req.ReplyTo != "" {
+		return true
+	}
+	gs.playMu.Lock()
+	defer gs.playMu.Unlock()
+	return j.speakerID != gs.lastSpeaker || time.Since(gs.lastSpokeAt) > repeatNameAfter
+}
+
+func (gs *guildState) spoke(speakerID string) {
+	gs.playMu.Lock()
+	defer gs.playMu.Unlock()
+	gs.lastSpeaker = speakerID
+	gs.lastSpokeAt = time.Now()
+}
+
+func (b *Bot) processJob(ctx context.Context, guildID string, gs *guildState, j job) (tts.Result, error) {
 	vc, err := b.ensureVoice(guildID, gs, j.voiceChannelID)
 	if err != nil {
 		return tts.Result{}, fmt.Errorf("voice join: %w", err)
 	}
 
-	daveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	daveCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := voice.WaitForDAVE(daveCtx, vc); err != nil {
+		if ctx.Err() != nil {
+			return tts.Result{}, ctx.Err()
+		}
 		return tts.Result{}, fmt.Errorf("voice encryption not ready: %w", err)
 	}
 
-	res, err := b.tts.Synthesize(j.text, j.engine, j.lang)
+	req := j.req
+	if !gs.announce(j) {
+		req.Speaker, req.ReplyTo = "", ""
+	}
+	res, err := b.tts.Synthesize(req)
 	if err != nil {
 		return tts.Result{}, fmt.Errorf("synthesis failed: %w", err)
 	}
+	if ctx.Err() != nil {
+		return tts.Result{}, ctx.Err()
+	}
 
-	if err := voice.Play(vc, res.Audio); err != nil {
+	if err := voice.Play(ctx, vc, res.Audio); err != nil {
 		return tts.Result{}, err
 	}
+	gs.spoke(j.speakerID)
 	return res, nil
+}
+
+// skip stops the message being spoken in a guild. Returns false if nothing was playing.
+func (b *Bot) skip(guildID string) bool {
+	gs := b.guild(guildID)
+	if gs == nil {
+		return false
+	}
+	gs.playMu.Lock()
+	defer gs.playMu.Unlock()
+	if gs.cancelPlay == nil {
+		return false
+	}
+	gs.cancelPlay()
+	return true
+}
+
+// leave clears the queue, stops playback and disconnects from voice.
+// Returns false if the bot was not in a voice channel.
+func (b *Bot) leave(guildID string) bool {
+	gs := b.guild(guildID)
+	if gs == nil {
+		return b.disconnectStray(guildID)
+	}
+
+	for drained := false; !drained; {
+		select {
+		case j := <-gs.queue:
+			b.reportJob(guildID, j, embeds.Skipped(j.display), true)
+		default:
+			drained = true
+		}
+	}
+	b.skip(guildID)
+
+	gs.playMu.Lock()
+	gs.lastSpeaker = ""
+	gs.playMu.Unlock()
+
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	if gs.vc == nil {
+		return b.disconnectStray(guildID)
+	}
+	_ = gs.vc.Disconnect(context.Background())
+	gs.vc = nil
+	gs.channelID = ""
+	return true
+}
+
+// disconnectStray handles a voice connection the queue does not know about
+// (for example one left over from before a restart of the queue).
+func (b *Bot) disconnectStray(guildID string) bool {
+	b.session.RLock()
+	vc, ok := b.session.VoiceConnections[guildID]
+	b.session.RUnlock()
+	if !ok || vc == nil {
+		return false
+	}
+	_ = vc.Disconnect(context.Background())
+	return true
 }
 
 func (b *Bot) ensureVoice(guildID string, gs *guildState, channelID string) (*discordgo.VoiceConnection, error) {
