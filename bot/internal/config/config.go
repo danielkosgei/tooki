@@ -13,7 +13,7 @@ type Config struct {
 	Prefs   string // JSON file holding each user's /engine choice
 	GuildID string // optional: register slash commands to this guild for instant updates
 
-	// Bot presence for rebel (user ID is reference only — Discord shows name + mode).
+	// Bot presence for rebel (user ID is reference only; Discord shows name + mode).
 	PresenceListenUserID string
 	PresenceListenName   string
 	PresenceMode         string // listening | streaming | watching | playing

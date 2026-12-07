@@ -105,7 +105,7 @@ class PiperEngine:
         for name in self.voices.values():
             try:
                 self._voice(name)
-            except Exception as exc:  # noqa: BLE001 — warm-up is best effort
+            except Exception as exc:  # noqa: BLE001: warm-up is best effort
                 log.warning("Could not pre-load Piper voice %s: %s", name, exc)
 
     def synthesize(self, segments: list[Segment]) -> tuple[bytes, str]:
@@ -160,7 +160,7 @@ class EdgeEngine:
             clips = asyncio.run(self._all(merge(segments)))
         except TimeoutError as exc:
             raise EngineError(f"edge-tts timed out after {self.timeout:g}s") from exc
-        except Exception as exc:  # noqa: BLE001 — surface any upstream failure
+        except Exception as exc:  # noqa: BLE001: surface any upstream failure
             raise EngineError(f"edge-tts failed: {exc!r}") from exc
         if not all(clips):
             raise EngineError("edge-tts returned no audio")

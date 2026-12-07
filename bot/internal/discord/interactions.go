@@ -21,6 +21,10 @@ func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 		b.handleSay(s, i, data)
 	case "engine":
 		b.handleEngine(s, i, data)
+	case "enroll":
+		b.handleEnroll(s, i, true)
+	case "unenroll":
+		b.handleEnroll(s, i, false)
 	case "voice":
 		b.handleVoice(s, i)
 	default:
@@ -124,6 +128,27 @@ func (b *Bot) handleEngine(s *discordgo.Session, i *discordgo.InteractionCreate,
 	})
 }
 
+func (b *Bot) handleEnroll(s *discordgo.Session, i *discordgo.InteractionCreate, enroll bool) {
+	userID := userIDFromInteraction(i)
+	if userID == "" {
+		b.respondError(s, i, "Could not identify you", "Try the command again.")
+		return
+	}
+	if err := b.prefs.SetEnrolled(userID, enroll); err != nil {
+		log.Printf("[%s] save enrollment: %v", i.GuildID, err)
+		b.respondError(s, i, "Could not save", "Your choice could not be saved. Try again later.")
+		return
+	}
+
+	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{embeds.Enrollment(enroll, b.resolveEngine(userID, ""))},
+			Flags:  discordgo.MessageFlagsEphemeral,
+		},
+	})
+}
+
 func (b *Bot) handleVoice(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	engines, err := b.tts.Health()
 	if err != nil {
@@ -219,7 +244,7 @@ func (b *Bot) registerCommands() error {
 	if err != nil {
 		return fmt.Errorf("register commands: %w", err)
 	}
-	log.Printf("slash commands ready: /say, /engine, /voice (scope=%s)", scopeLabel(b.cfg.GuildID))
+	log.Printf("slash commands ready: /say, /engine, /enroll, /unenroll, /voice (scope=%s)", scopeLabel(b.cfg.GuildID))
 	return nil
 }
 

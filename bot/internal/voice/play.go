@@ -47,7 +47,7 @@ func Play(vc *discordgo.VoiceConnection, audio []byte) error {
 		select {
 		case vc.OpusSend <- opusFrame:
 		case <-time.After(2 * time.Second):
-			return fmt.Errorf("opus send timed out — voice connection lost?")
+			return fmt.Errorf("opus send timed out; voice connection lost?")
 		}
 	}
 

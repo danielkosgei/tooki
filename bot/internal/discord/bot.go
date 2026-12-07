@@ -46,7 +46,13 @@ func New(cfg config.Config) (*Bot, error) {
 
 	dg.AddHandler(b.onReady)
 	dg.AddHandler(b.onInteraction)
-	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildVoiceStates
+	dg.AddHandler(b.onMessage)
+	// Message Content is a privileged intent: enable it for the bot in the
+	// Discord Developer Portal, or the gateway connection is refused.
+	dg.Identify.Intents = discordgo.IntentsGuilds |
+		discordgo.IntentsGuildVoiceStates |
+		discordgo.IntentsGuildMessages |
+		discordgo.IntentsMessageContent
 
 	return b, nil
 }
@@ -76,9 +82,6 @@ func (b *Bot) Stop() {
 		if gs.vc != nil {
 			_ = gs.vc.Disconnect(context.Background())
 			gs.vc = nil
-		}
-		if gs.idle != nil {
-			gs.idle.Stop()
 		}
 		gs.mu.Unlock()
 	}

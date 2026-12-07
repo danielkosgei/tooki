@@ -8,8 +8,8 @@ func intPtr(v int) *int { return &v }
 
 // engineChoices are the engines users can pick. Edge falls back to Piper.
 var engineChoices = []*discordgo.ApplicationCommandOptionChoice{
-	{Name: "Edge — Kenyan voices (falls back to Piper)", Value: "edge"},
-	{Name: "Piper — local voices", Value: "piper"},
+	{Name: "Edge: Kenyan voices (falls back to Piper)", Value: "edge"},
+	{Name: "Piper: local voices", Value: "piper"},
 }
 
 // commandDefinitions returns slash commands registered on startup.
@@ -57,6 +57,14 @@ func commandDefinitions() []*discordgo.ApplicationCommand {
 						&discordgo.ApplicationCommandOptionChoice{Name: "Server default", Value: "default"}),
 				},
 			},
+		},
+		{
+			Name:        "enroll",
+			Description: "Read what you type in your voice channel's chat aloud, no /say needed",
+		},
+		{
+			Name:        "unenroll",
+			Description: "Stop reading your voice channel chat messages aloud",
 		},
 		{
 			Name:        "voice",

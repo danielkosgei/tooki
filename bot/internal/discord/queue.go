@@ -14,11 +14,15 @@ import (
 	"github.com/danielkosgei/tooki/internal/voice"
 )
 
-const idleTimeout = 5 * time.Minute
-
 type interactionReply struct {
 	Token         string
 	ApplicationID string
+}
+
+// sourceMessage is a voice-channel chat message read aloud for an enrolled user.
+type sourceMessage struct {
+	ChannelID string
+	MessageID string
 }
 
 type job struct {
@@ -26,15 +30,17 @@ type job struct {
 	engine         string // edge | piper (already resolved)
 	lang           string // auto | sw | en
 	voiceChannelID string
-	reply          interactionReply
+	reply          interactionReply // set for /say
+	message        sourceMessage    // set for enrolled users' chat messages
 }
 
+// The bot stays in the voice channel once it has joined; it only moves when
+// someone speaks from a different channel in the same server.
 type guildState struct {
-	mu            sync.Mutex
-	vc            *discordgo.VoiceConnection
-	channelID     string
-	queue         chan job
-	idle          *time.Timer
+	mu        sync.Mutex
+	vc        *discordgo.VoiceConnection
+	channelID string
+	queue     chan job
 }
 
 // enqueue adds a job; returns false if the queue is full.
@@ -49,10 +55,6 @@ func (b *Bot) enqueue(guildID string, j job) bool {
 		go b.worker(guildID, gs)
 	}
 
-	if gs.idle != nil {
-		gs.idle.Reset(idleTimeout)
-	}
-
 	select {
 	case gs.queue <- j:
 		return true
@@ -62,34 +64,30 @@ func (b *Bot) enqueue(guildID string, j job) bool {
 }
 
 func (b *Bot) worker(guildID string, gs *guildState) {
-	gs.idle = time.AfterFunc(idleTimeout, func() {
-		log.Printf("[%s] idle timeout — disconnecting", guildID)
-
-		gs.mu.Lock()
-		if gs.vc != nil {
-			_ = gs.vc.Disconnect(context.Background())
-			gs.vc = nil
-			gs.channelID = ""
-		}
-		gs.mu.Unlock()
-
-		b.mu.Lock()
-		delete(b.guilds, guildID)
-		b.mu.Unlock()
-	})
-
 	for j := range gs.queue {
-		gs.idle.Reset(idleTimeout)
-
 		res, err := b.processJob(guildID, gs, j)
 		if err != nil {
 			log.Printf("[%s] %v", guildID, err)
-			b.editReplyFromJob(guildID, j.reply, embeds.Error("Could not speak", err.Error()))
+			b.reportJob(guildID, j, embeds.Error("Could not speak", err.Error()), false)
 			continue
 		}
 
-		b.editReplyFromJob(guildID, j.reply, embeds.Spoke(j.text, j.voiceChannelID, res.Engine, res.Fallback))
+		b.reportJob(guildID, j, embeds.Spoke(j.text, j.voiceChannelID, res.Engine, res.Fallback), true)
 		log.Printf("[%s] spoke %q in %s (engine=%s lang=%s)", guildID, j.text, j.voiceChannelID, res.Engine, j.lang)
+	}
+}
+
+// reportJob tells the user how a job went: /say gets its reply edited, and a
+// chat message gets a warning reaction if it could not be spoken.
+func (b *Bot) reportJob(guildID string, j job, embed *discordgo.MessageEmbed, ok bool) {
+	if j.reply.Token != "" {
+		b.editReplyFromJob(guildID, j.reply, embed)
+		return
+	}
+	if !ok && j.message.MessageID != "" {
+		if err := b.session.MessageReactionAdd(j.message.ChannelID, j.message.MessageID, "⚠️"); err != nil {
+			log.Printf("[%s] react to failed message: %v", guildID, err)
+		}
 	}
 }
 

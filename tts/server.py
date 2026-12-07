@@ -82,7 +82,7 @@ def tts():
             return jsonify({"error": f"{engine_name}: {exc}"}), status
 
         fallback_reason = str(exc)
-        log.warning("%s failed (%s) — falling back to %s", engine_name, exc, backup)
+        log.warning("%s failed (%s), falling back to %s", engine_name, exc, backup)
         engine_name = backup
         try:
             audio, mimetype = ENGINES[backup].synthesize(segments)

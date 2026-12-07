@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # config (sample rate, phoneme map, etc.).
 #
 # To add more voices, copy a download block and change the ARGs.
-# Swahili (Lanfrica, medium) — best Piper match for Kenyan servers.
+# Swahili (Lanfrica, medium): best Piper match for Kenyan servers.
 ARG VOICE=sw_CD-lanfrica-medium
 ARG HF_BASE=https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/sw/sw_CD/lanfrica/medium
 

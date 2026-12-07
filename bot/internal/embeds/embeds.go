@@ -59,10 +59,32 @@ func EngineChoice(userEngine, defaultEngine string, changed bool) *discordgo.Mes
 		Title: title,
 		Fields: []*discordgo.MessageEmbedField{
 			{Name: "Using", Value: current, Inline: false},
-			{Name: "Engines", Value: "**edge** — Kenyan Swahili and English voices; if it fails, Piper is used.\n" +
-				"**piper** — local voices only.", Inline: false},
+			{Name: "Engines", Value: "**edge**: Kenyan Swahili and English voices; if it fails, Piper is used.\n" +
+				"**piper**: local voices only.", Inline: false},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: "Change it with /engine — or use /say engine: for one message"},
+		Footer: &discordgo.MessageEmbedFooter{Text: "Change it with /engine, or use /say engine: for one message"},
+	}
+}
+
+// Enrollment confirms /enroll or /unenroll.
+func Enrollment(enrolled bool, engine string) *discordgo.MessageEmbed {
+	if !enrolled {
+		return &discordgo.MessageEmbed{
+			Color:       colorInfo,
+			Title:       "Unenrolled",
+			Description: "Your voice channel chat messages are no longer read aloud. `/say` still works.",
+		}
+	}
+	return &discordgo.MessageEmbed{
+		Color: colorSuccess,
+		Title: "Enrolled",
+		Description: "While you are in a voice channel, anything you type in **that voice channel's chat** " +
+			"is read aloud. No `/say` needed.",
+		Fields: []*discordgo.MessageEmbedField{
+			{Name: "Engine", Value: "`" + engine + "` (change with `/engine`)", Inline: true},
+			{Name: "Stop", Value: "`/unenroll`", Inline: true},
+		},
+		Footer: &discordgo.MessageEmbedFooter{Text: "A warning reaction means a message could not be spoken"},
 	}
 }
 
@@ -87,13 +109,13 @@ func VoiceInfo(defaultEngine, userEngine string, engines []string, status map[st
 		st, ok := status[name]
 		switch {
 		case status == nil:
-			lines = append(lines, fmt.Sprintf("❔ `%s` — TTS service unreachable", name))
+			lines = append(lines, fmt.Sprintf("❔ `%s`: TTS service unreachable", name))
 		case !ok:
-			lines = append(lines, fmt.Sprintf("❔ `%s` — unknown", name))
+			lines = append(lines, fmt.Sprintf("❔ `%s`: unknown", name))
 		case st.Available:
-			lines = append(lines, fmt.Sprintf("✅ `%s` — %s", name, st.Detail))
+			lines = append(lines, fmt.Sprintf("✅ `%s`: %s", name, st.Detail))
 		default:
-			lines = append(lines, fmt.Sprintf("❌ `%s` — %s", name, st.Detail))
+			lines = append(lines, fmt.Sprintf("❌ `%s`: %s", name, st.Detail))
 		}
 	}
 
@@ -112,7 +134,7 @@ func VoiceInfo(defaultEngine, userEngine string, engines []string, status map[st
 
 func channelMention(id string) string {
 	if id == "" {
-		return "—"
+		return "-"
 	}
 	return "<#" + id + ">"
 }
