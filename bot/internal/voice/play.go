@@ -2,6 +2,7 @@ package voice
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os/exec"
@@ -19,8 +20,10 @@ const (
 )
 
 // Play streams WAV or other ffmpeg-supported audio into a voice connection.
-func Play(vc *discordgo.VoiceConnection, audio []byte) error {
-	pcm, err := resample(audio)
+// Cancelling ctx stops playback straight away (used by /skip and /leave) and
+// returns ctx.Err().
+func Play(ctx context.Context, vc *discordgo.VoiceConnection, audio []byte) error {
+	pcm, err := resample(ctx, audio)
 	if err != nil {
 		return err
 	}
@@ -45,6 +48,8 @@ func Play(vc *discordgo.VoiceConnection, audio []byte) error {
 		}
 
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case vc.OpusSend <- opusFrame:
 		case <-time.After(2 * time.Second):
 			return fmt.Errorf("opus send timed out; voice connection lost?")
@@ -55,8 +60,8 @@ func Play(vc *discordgo.VoiceConnection, audio []byte) error {
 	return nil
 }
 
-func resample(audio []byte) ([]byte, error) {
-	cmd := exec.Command("ffmpeg",
+func resample(ctx context.Context, audio []byte) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-i", "pipe:0",
 		"-f", "s16le",
 		"-ar", "48000",
@@ -67,6 +72,9 @@ func resample(audio []byte) ([]byte, error) {
 	cmd.Stdin = bytes.NewReader(audio)
 
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg resample: %w", err)
 	}

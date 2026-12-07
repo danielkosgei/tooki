@@ -7,11 +7,26 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/danielkosgei/tooki/internal/speech"
 )
 
 // Engines the TTS service understands (see tts/engines.py). Edge falls back
 // to Piper on the service side when it fails.
 var Engines = []string{"edge", "piper"}
+
+// Voices users can choose (edge only; Piper has one voice per language).
+var Voices = []string{"male", "female"}
+
+// ValidVoice reports whether name is a known voice.
+func ValidVoice(name string) bool {
+	for _, v := range Voices {
+		if v == name {
+			return true
+		}
+	}
+	return false
+}
 
 // Valid reports whether name is a known engine.
 func Valid(name string) bool {
@@ -39,10 +54,15 @@ func New(baseURL, engine string) *Client {
 	}
 }
 
-type request struct {
-	Text   string `json:"text"`
-	Engine string `json:"engine,omitempty"`
-	Lang   string `json:"lang,omitempty"`
+// Request is one message to speak. Only Text is required.
+type Request struct {
+	Text        string              `json:"text"`
+	Engine      string              `json:"engine,omitempty"`
+	Lang        string              `json:"lang,omitempty"`     // auto | sw | en
+	Voice       string              `json:"voice,omitempty"`    // male | female
+	Speaker     string              `json:"speaker,omitempty"`  // adds "Danny said,"
+	ReplyTo     string              `json:"reply_to,omitempty"` // "Danny replied to Brian,"
+	Attachments []speech.Attachment `json:"attachments,omitempty"`
 }
 
 // Result is synthesized audio plus which engine actually produced it.
@@ -52,13 +72,14 @@ type Result struct {
 	Fallback string // why the requested engine failed, if a fallback was used
 }
 
-// Synthesize returns audio (WAV or MP3) for the given text. An empty engine
-// uses the default; lang is "auto", "sw" or "en".
-func (c *Client) Synthesize(text, engine, lang string) (Result, error) {
-	if engine == "" {
-		engine = c.engine
+// Synthesize returns audio (WAV or MP3) for a message. An empty engine uses
+// the default.
+func (c *Client) Synthesize(req Request) (Result, error) {
+	if req.Engine == "" {
+		req.Engine = c.engine
 	}
-	body, err := json.Marshal(request{Text: text, Engine: engine, Lang: lang})
+	engine := req.Engine
+	body, err := json.Marshal(req)
 	if err != nil {
 		return Result{}, fmt.Errorf("marshal request: %w", err)
 	}

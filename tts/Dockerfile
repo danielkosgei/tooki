@@ -40,7 +40,7 @@ RUN curl -fsSL -o /models/${VOICE_EN}.onnx      "${HF_BASE_EN}/${VOICE_EN}.onnx"
 
 ENV MODELS_DIR=/models
 
-COPY textproc.py engines.py server.py ./
+COPY textproc.py engines.py server.py lexicon.json ./
 
 EXPOSE 8000
 

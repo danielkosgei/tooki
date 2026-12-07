@@ -10,8 +10,14 @@ services:
             DEFAULT_LANG: ${TTS_DEFAULT_LANG:-sw}
             PIPER_VOICE_SW: ${PIPER_VOICE_SW:-sw_CD-lanfrica-medium}
             PIPER_VOICE_EN: ${PIPER_VOICE_EN:-en_US-ryan-high}
-            EDGE_VOICE_SW: ${EDGE_VOICE_SW:-sw-KE-RafikiNeural}
-            EDGE_VOICE_EN: ${EDGE_VOICE_EN:-en-KE-ChilembaNeural}
+            DEFAULT_VOICE: ${TTS_DEFAULT_VOICE:-male}
+            EDGE_VOICE_SW_MALE: ${EDGE_VOICE_SW_MALE:-sw-KE-RafikiNeural}
+            EDGE_VOICE_EN_MALE: ${EDGE_VOICE_EN_MALE:-en-KE-ChilembaNeural}
+            EDGE_VOICE_SW_FEMALE: ${EDGE_VOICE_SW_FEMALE:-sw-KE-ZuriNeural}
+            EDGE_VOICE_EN_FEMALE: ${EDGE_VOICE_EN_FEMALE:-en-KE-AsiliaNeural}
+        volumes:
+            # Edit tts/lexicon.json (pronunciations, slang, emoji) without rebuilding.
+            - ./tts/lexicon.json:/app/lexicon.json:ro
         networks:
             - internal
         # Uncomment to call the TTS service directly from your host for debugging:

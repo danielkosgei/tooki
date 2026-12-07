@@ -97,13 +97,49 @@ func Error(title, detail string) *discordgo.MessageEmbed {
 	}
 }
 
+// Info is a plain informational embed.
+func Info(title, detail string) *discordgo.MessageEmbed {
+	return &discordgo.MessageEmbed{Color: colorInfo, Title: title, Description: detail}
+}
+
+// Skipped replaces the /say reply when the message was skipped or cleared.
+func Skipped(text string) *discordgo.MessageEmbed {
+	return &discordgo.MessageEmbed{
+		Color:       colorInfo,
+		Title:       "Skipped",
+		Description: truncate(text, 2000),
+	}
+}
+
+// VoiceSettings is what /voice shows about the user.
+type VoiceSettings struct {
+	DefaultEngine string
+	UserEngine    string // "" = server default
+	UserVoice     string // "" = server default
+	Enrolled      bool
+	Saved         bool // /voice just changed the voice
+}
+
 // VoiceInfo returns the embed for the /voice command.
 // status may be nil if the TTS service could not be reached.
-func VoiceInfo(defaultEngine, userEngine string, engines []string, status map[string]tts.EngineStatus) *discordgo.MessageEmbed {
-	yours := "server default"
-	if userEngine != "" {
-		yours = "`" + userEngine + "`"
+func VoiceInfo(v VoiceSettings, engines []string, status map[string]tts.EngineStatus) *discordgo.MessageEmbed {
+	engine := "`" + v.DefaultEngine + "` (server default)"
+	if v.UserEngine != "" {
+		engine = "`" + v.UserEngine + "`"
 	}
+	voice := "server default"
+	if v.UserVoice != "" {
+		voice = "`" + v.UserVoice + "`"
+	}
+	enrolled := "no (`/enroll` to turn on)"
+	if v.Enrolled {
+		enrolled = "yes (`/unenroll` to turn off)"
+	}
+	title := "Your TTS settings"
+	if v.Saved {
+		title = "Voice saved"
+	}
+
 	var lines []string
 	for _, name := range engines {
 		st, ok := status[name]
@@ -121,13 +157,14 @@ func VoiceInfo(defaultEngine, userEngine string, engines []string, status map[st
 
 	return &discordgo.MessageEmbed{
 		Color:       colorInfo,
-		Title:       "TTS engines",
+		Title:       title,
 		Description: "Swahili and English sentences are detected automatically and read with matching voices.",
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Server default", Value: "`" + defaultEngine + "`", Inline: true},
-			{Name: "Yours", Value: yours, Inline: true},
+			{Name: "Engine", Value: engine, Inline: true},
+			{Name: "Voice", Value: voice + " (edge only)", Inline: true},
+			{Name: "Enrolled", Value: enrolled, Inline: true},
 			{Name: "Engines", Value: truncate(strings.Join(lines, "\n"), 1024), Inline: false},
-			{Name: "How to use", Value: "**`/say`** `text:` in a voice channel. Pick your engine with **`/engine`**; edge falls back to piper if it fails.", Inline: false},
+			{Name: "Commands", Value: "`/say`, `/enroll`, `/engine`, `/voice`, `/skip`, `/leave`", Inline: false},
 		},
 	}
 }
