@@ -1,4 +1,4 @@
-# Piper TTS service
+# TTS gateway: edge-tts (default, online) with local Piper voices as fallback
 # The voice model (~60 MB) is downloaded at build time and baked into the
 # image so startup is instant on every subsequent `docker compose up`.
 
@@ -29,7 +29,7 @@ RUN mkdir -p /models && \
     curl -fsSL -o /models/${VOICE}.onnx      "${HF_BASE}/${VOICE}.onnx"      && \
     curl -fsSL -o /models/${VOICE}.onnx.json "${HF_BASE}/${VOICE}.onnx.json"
 
-# English fallback (set TTS_VOICE=en_US-ryan-high in .env to use)
+# English voice, used for sentences detected as English
 ARG VOICE_EN=en_US-ryan-high
 ARG HF_BASE_EN=https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/high
 
@@ -39,9 +39,8 @@ RUN curl -fsSL -o /models/${VOICE_EN}.onnx      "${HF_BASE_EN}/${VOICE_EN}.onnx"
 # ── Runtime config ────────────────────────────────────────────────────────────
 
 ENV MODELS_DIR=/models
-ENV DEFAULT_VOICE=sw_CD-lanfrica-medium
 
-COPY server.py ./
+COPY textproc.py engines.py server.py ./
 
 EXPOSE 8000
 

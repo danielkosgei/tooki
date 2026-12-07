@@ -6,6 +6,12 @@ import (
 
 func intPtr(v int) *int { return &v }
 
+// engineChoices are the engines users can pick. Edge falls back to Piper.
+var engineChoices = []*discordgo.ApplicationCommandOptionChoice{
+	{Name: "Edge — Kenyan voices (falls back to Piper)", Value: "edge"},
+	{Name: "Piper — local voices", Value: "piper"},
+}
+
 // commandDefinitions returns slash commands registered on startup.
 func commandDefinitions() []*discordgo.ApplicationCommand {
 	return []*discordgo.ApplicationCommand{
@@ -21,11 +27,40 @@ func commandDefinitions() []*discordgo.ApplicationCommand {
 					MinLength:   intPtr(1),
 					MaxLength:   500,
 				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "engine",
+					Description: "Engine for this message only (default: your /engine choice)",
+					Choices:     engineChoices,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "lang",
+					Description: "Language (default: detect per sentence)",
+					Choices: []*discordgo.ApplicationCommandOptionChoice{
+						{Name: "Auto-detect", Value: "auto"},
+						{Name: "Swahili", Value: "sw"},
+						{Name: "English", Value: "en"},
+					},
+				},
+			},
+		},
+		{
+			Name:        "engine",
+			Description: "Choose the TTS engine used for your messages",
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "engine",
+					Description: "Leave empty to see your current choice",
+					Choices: append(append([]*discordgo.ApplicationCommandOptionChoice{}, engineChoices...),
+						&discordgo.ApplicationCommandOptionChoice{Name: "Server default", Value: "default"}),
+				},
 			},
 		},
 		{
 			Name:        "voice",
-			Description: "Show which TTS voice model is configured",
+			Description: "Show the TTS engines and which ones are available",
 		},
 	}
 }

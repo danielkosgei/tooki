@@ -10,6 +10,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/danielkosgei/tooki/internal/embeds"
+	"github.com/danielkosgei/tooki/internal/tts"
 	"github.com/danielkosgei/tooki/internal/voice"
 )
 
@@ -22,6 +23,8 @@ type interactionReply struct {
 
 type job struct {
 	text           string
+	engine         string // edge | piper (already resolved)
+	lang           string // auto | sw | en
 	voiceChannelID string
 	reply          interactionReply
 }
@@ -78,38 +81,39 @@ func (b *Bot) worker(guildID string, gs *guildState) {
 	for j := range gs.queue {
 		gs.idle.Reset(idleTimeout)
 
-		if err := b.processJob(guildID, gs, j); err != nil {
+		res, err := b.processJob(guildID, gs, j)
+		if err != nil {
 			log.Printf("[%s] %v", guildID, err)
 			b.editReplyFromJob(guildID, j.reply, embeds.Error("Could not speak", err.Error()))
 			continue
 		}
 
-		b.editReplyFromJob(guildID, j.reply, embeds.Spoke(j.text, j.voiceChannelID))
-		log.Printf("[%s] spoke %q in %s", guildID, j.text, j.voiceChannelID)
+		b.editReplyFromJob(guildID, j.reply, embeds.Spoke(j.text, j.voiceChannelID, res.Engine, res.Fallback))
+		log.Printf("[%s] spoke %q in %s (engine=%s lang=%s)", guildID, j.text, j.voiceChannelID, res.Engine, j.lang)
 	}
 }
 
-func (b *Bot) processJob(guildID string, gs *guildState, j job) error {
+func (b *Bot) processJob(guildID string, gs *guildState, j job) (tts.Result, error) {
 	vc, err := b.ensureVoice(guildID, gs, j.voiceChannelID)
 	if err != nil {
-		return fmt.Errorf("voice join: %w", err)
+		return tts.Result{}, fmt.Errorf("voice join: %w", err)
 	}
 
 	daveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := voice.WaitForDAVE(daveCtx, vc); err != nil {
-		return fmt.Errorf("voice encryption not ready: %w", err)
+		return tts.Result{}, fmt.Errorf("voice encryption not ready: %w", err)
 	}
 
-	audio, err := b.tts.Synthesize(j.text)
+	res, err := b.tts.Synthesize(j.text, j.engine, j.lang)
 	if err != nil {
-		return fmt.Errorf("synthesis failed: %w", err)
+		return tts.Result{}, fmt.Errorf("synthesis failed: %w", err)
 	}
 
-	if err := voice.Play(vc, audio); err != nil {
-		return err
+	if err := voice.Play(vc, res.Audio); err != nil {
+		return tts.Result{}, err
 	}
-	return nil
+	return res, nil
 }
 
 func (b *Bot) ensureVoice(guildID string, gs *guildState, channelID string) (*discordgo.VoiceConnection, error) {
