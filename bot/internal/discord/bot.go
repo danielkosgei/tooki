@@ -9,6 +9,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/danielkosgei/tooki/internal/config"
+	"github.com/danielkosgei/tooki/internal/prefs"
 	"github.com/danielkosgei/tooki/internal/tts"
 )
 
@@ -17,6 +18,7 @@ type Bot struct {
 	cfg     config.Config
 	session *discordgo.Session
 	tts     *tts.Client
+	prefs   *prefs.Store
 
 	mu     sync.Mutex
 	guilds map[string]*guildState
@@ -29,16 +31,28 @@ func New(cfg config.Config) (*Bot, error) {
 		return nil, fmt.Errorf("discord session: %w", err)
 	}
 
+	store, err := prefs.Load(cfg.Prefs)
+	if err != nil {
+		return nil, err
+	}
+
 	b := &Bot{
 		cfg:     cfg,
 		session: dg,
-		tts:     tts.New(cfg.TTSURL, cfg.Voice),
+		tts:     tts.New(cfg.TTSURL, cfg.Engine),
+		prefs:   store,
 		guilds:  make(map[string]*guildState),
 	}
 
 	dg.AddHandler(b.onReady)
 	dg.AddHandler(b.onInteraction)
-	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildVoiceStates
+	dg.AddHandler(b.onMessage)
+	// Message Content is a privileged intent: enable it for the bot in the
+	// Discord Developer Portal, or the gateway connection is refused.
+	dg.Identify.Intents = discordgo.IntentsGuilds |
+		discordgo.IntentsGuildVoiceStates |
+		discordgo.IntentsGuildMessages |
+		discordgo.IntentsMessageContent
 
 	return b, nil
 }
@@ -68,9 +82,6 @@ func (b *Bot) Stop() {
 		if gs.vc != nil {
 			_ = gs.vc.Disconnect(context.Background())
 			gs.vc = nil
-		}
-		if gs.idle != nil {
-			gs.idle.Stop()
 		}
 		gs.mu.Unlock()
 	}

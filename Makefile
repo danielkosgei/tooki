@@ -24,6 +24,6 @@ bot-logs:
 tts-logs:
 	docker compose logs -f tts
 
-# Restart just the bot (fast — skips TTS rebuild)
+# Restart just the bot (fast, skips TTS rebuild)
 restart:
 	docker compose restart bot

@@ -9,10 +9,11 @@ import (
 type Config struct {
 	Token   string
 	TTSURL  string
-	Voice   string
+	Engine  string // default TTS engine: edge | piper
+	Prefs   string // JSON file holding each user's /engine choice
 	GuildID string // optional: register slash commands to this guild for instant updates
 
-	// Bot presence for rebel (user ID is reference only — Discord shows name + mode).
+	// Bot presence for rebel (user ID is reference only; Discord shows name + mode).
 	PresenceListenUserID string
 	PresenceListenName   string
 	PresenceMode         string // listening | streaming | watching | playing
@@ -29,7 +30,8 @@ func Load() (Config, error) {
 	return Config{
 		Token:                token,
 		TTSURL:               envOr("TTS_URL", "http://tts:8000"),
-		Voice:                envOr("TTS_VOICE", "sw_CD-lanfrica-medium"),
+		Engine:               envOr("TTS_ENGINE", "edge"),
+		Prefs:                envOr("PREFS_PATH", "/data/prefs.json"),
 		GuildID:              os.Getenv("DISCORD_GUILD_ID"),
 		PresenceListenUserID: envOr("PRESENCE_LISTEN_USER_ID", "744165739740790867"),
 		PresenceListenName:   envOr("PRESENCE_LISTEN_NAME", "rebel"),

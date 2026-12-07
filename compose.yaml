@@ -1,8 +1,17 @@
 services:
-    # ── Piper TTS (Python/Flask) ───────────────────────────────────────────────
+    # ── TTS gateway (Python/Flask) ─────────────────────────────────────────────
+    # Cleans text, detects Swahili/English per sentence and routes to an engine:
+    # edge (Microsoft Kenyan voices, falls back to piper) or piper (local).
     tts:
         build: ./tts
         restart: unless-stopped
+        environment:
+            DEFAULT_ENGINE: ${TTS_ENGINE:-edge}
+            DEFAULT_LANG: ${TTS_DEFAULT_LANG:-sw}
+            PIPER_VOICE_SW: ${PIPER_VOICE_SW:-sw_CD-lanfrica-medium}
+            PIPER_VOICE_EN: ${PIPER_VOICE_EN:-en_US-ryan-high}
+            EDGE_VOICE_SW: ${EDGE_VOICE_SW:-sw-KE-RafikiNeural}
+            EDGE_VOICE_EN: ${EDGE_VOICE_EN:-en-KE-ChilembaNeural}
         networks:
             - internal
         # Uncomment to call the TTS service directly from your host for debugging:
@@ -19,15 +28,21 @@ services:
         environment:
             DISCORD_TOKEN: ${DISCORD_TOKEN}
             TTS_URL: http://tts:8000
-            TTS_VOICE: ${TTS_VOICE:-sw_CD-lanfrica-medium}
+            TTS_ENGINE: ${TTS_ENGINE:-edge}
             DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
             PRESENCE_LISTEN_USER_ID: ${PRESENCE_LISTEN_USER_ID:-744165739740790867}
             PRESENCE_LISTEN_NAME: ${PRESENCE_LISTEN_NAME:-rebel}
             PRESENCE_MODE: ${PRESENCE_MODE:-streaming}
             PRESENCE_STREAM_URL: ${PRESENCE_STREAM_URL:-https://www.twitch.tv/rebelgamingke}
+            PREFS_PATH: /data/prefs.json
+        volumes:
+            - bot-data:/data # each user's /engine choice
         networks:
             - internal
 
 networks:
     internal:
         driver: bridge
+
+volumes:
+    bot-data:

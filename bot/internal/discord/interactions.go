@@ -7,6 +7,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 
 	"github.com/danielkosgei/tooki/internal/embeds"
+	"github.com/danielkosgei/tooki/internal/tts"
 )
 
 func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -18,6 +19,12 @@ func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 	switch data.Name {
 	case "say":
 		b.handleSay(s, i, data)
+	case "engine":
+		b.handleEngine(s, i, data)
+	case "enroll":
+		b.handleEnroll(s, i, true)
+	case "unenroll":
+		b.handleEnroll(s, i, false)
 	case "voice":
 		b.handleVoice(s, i)
 	default:
@@ -57,6 +64,8 @@ func (b *Bot) handleSay(s *discordgo.Session, i *discordgo.InteractionCreate, da
 
 	ok := b.enqueue(i.GuildID, job{
 		text:           text,
+		engine:         b.resolveEngine(userID, optionString(data.Options, "engine")),
+		lang:           optionString(data.Options, "lang"),
 		voiceChannelID: vs.ChannelID,
 		reply: interactionReply{
 			Token:         i.Token,
@@ -69,8 +78,83 @@ func (b *Bot) handleSay(s *discordgo.Session, i *discordgo.InteractionCreate, da
 	}
 }
 
+// resolveEngine picks the engine for a message: the /say option, then the
+// user's /engine choice, then the server default.
+func (b *Bot) resolveEngine(userID, option string) string {
+	if tts.Valid(option) {
+		return option
+	}
+	if pref := b.prefs.Engine(userID); tts.Valid(pref) {
+		return pref
+	}
+	return b.tts.Engine()
+}
+
+func (b *Bot) handleEngine(s *discordgo.Session, i *discordgo.InteractionCreate, data discordgo.ApplicationCommandInteractionData) {
+	userID := userIDFromInteraction(i)
+	if userID == "" {
+		b.respondError(s, i, "Could not identify you", "Try the command again.")
+		return
+	}
+
+	choice := optionString(data.Options, "engine")
+	switch {
+	case choice == "":
+		// Just show the current setting.
+	case choice == "default":
+		if err := b.prefs.SetEngine(userID, ""); err != nil {
+			log.Printf("[%s] save engine pref: %v", i.GuildID, err)
+			b.respondError(s, i, "Could not save", "Your choice could not be saved. Try again later.")
+			return
+		}
+	case tts.Valid(choice):
+		if err := b.prefs.SetEngine(userID, choice); err != nil {
+			log.Printf("[%s] save engine pref: %v", i.GuildID, err)
+			b.respondError(s, i, "Could not save", "Your choice could not be saved. Try again later.")
+			return
+		}
+	default:
+		b.respondError(s, i, "Unknown engine", "Pick **edge** or **piper**.")
+		return
+	}
+
+	embed := embeds.EngineChoice(b.prefs.Engine(userID), b.tts.Engine(), choice != "")
+	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{embed},
+			Flags:  discordgo.MessageFlagsEphemeral,
+		},
+	})
+}
+
+func (b *Bot) handleEnroll(s *discordgo.Session, i *discordgo.InteractionCreate, enroll bool) {
+	userID := userIDFromInteraction(i)
+	if userID == "" {
+		b.respondError(s, i, "Could not identify you", "Try the command again.")
+		return
+	}
+	if err := b.prefs.SetEnrolled(userID, enroll); err != nil {
+		log.Printf("[%s] save enrollment: %v", i.GuildID, err)
+		b.respondError(s, i, "Could not save", "Your choice could not be saved. Try again later.")
+		return
+	}
+
+	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{embeds.Enrollment(enroll, b.resolveEngine(userID, ""))},
+			Flags:  discordgo.MessageFlagsEphemeral,
+		},
+	})
+}
+
 func (b *Bot) handleVoice(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	embed := embeds.VoiceInfo(b.tts.Voice(), b.cfg.TTSURL)
+	engines, err := b.tts.Health()
+	if err != nil {
+		log.Printf("[%s] tts health: %v", i.GuildID, err)
+	}
+	embed := embeds.VoiceInfo(b.tts.Engine(), b.prefs.Engine(userIDFromInteraction(i)), tts.Engines, engines)
 	_ = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{embed}},
@@ -160,7 +244,7 @@ func (b *Bot) registerCommands() error {
 	if err != nil {
 		return fmt.Errorf("register commands: %w", err)
 	}
-	log.Printf("slash commands ready: /say, /voice (scope=%s)", scopeLabel(b.cfg.GuildID))
+	log.Printf("slash commands ready: /say, /engine, /enroll, /unenroll, /voice (scope=%s)", scopeLabel(b.cfg.GuildID))
 	return nil
 }
 

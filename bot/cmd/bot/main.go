@@ -30,8 +30,8 @@ func main() {
 	if cfg.GuildID != "" {
 		scope = "guild " + cfg.GuildID
 	}
-	log.Printf("TTS bot online | commands=/say,/voice | voice=%s | tts=%s | scope=%s",
-		cfg.Voice, cfg.TTSURL, scope)
+	log.Printf("TTS bot online | commands=/say,/voice | engine=%s | tts=%s | scope=%s",
+		cfg.Engine, cfg.TTSURL, scope)
 
 	sc := make(chan os.Signal, 1)
 	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM)

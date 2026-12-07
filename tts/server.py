@@ -1,20 +1,25 @@
 """
-Lightweight Flask wrapper around Piper TTS.
+TTS gateway: cleans text, splits it into Swahili/English sentences and hands
+them to an engine (see engines.py). If edge fails, Piper is used instead.
 
 Routes
 ------
-GET  /health  →  JSON status + loaded voices
-POST /tts     →  JSON { "text": "...", "voice": "en_US-ryan-high" }
-              ←  audio/wav
+GET  /health  →  JSON status + engine availability
+POST /tts     →  JSON { "text": "...", "engine": "edge|piper", "lang": "auto|sw|en" }
+              ←  audio (audio/mpeg from edge, audio/wav from piper)
+                 X-TTS-Engine: the engine that actually produced the audio
+                 X-TTS-Fallback: the reason, when edge failed and piper was used
 """
 
 import io
 import logging
 import os
-import wave
+import time
 
 from flask import Flask, jsonify, request, send_file
-from piper.voice import PiperVoice
+
+import textproc
+from engines import ENGINES, EngineError
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 
@@ -27,25 +32,10 @@ log = logging.getLogger(__name__)
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
-DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "en_US-ryan-high")
-
-# ── Voice cache ───────────────────────────────────────────────────────────────
-
-_voices: dict[str, PiperVoice] = {}
-
-
-def get_voice(name: str) -> PiperVoice:
-    """Return a cached PiperVoice, loading from disk on first use."""
-    if name not in _voices:
-        path = os.path.join(MODELS_DIR, f"{name}.onnx")
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"Model not found: {path}")
-        log.info("Loading voice model: %s", name)
-        _voices[name] = PiperVoice.load(path)
-        log.info("Voice ready: %s", name)
-    return _voices[name]
-
+DEFAULT_ENGINE = os.environ.get("DEFAULT_ENGINE", "edge")
+# Engine to use when another one fails. Piper itself has no fallback.
+FALLBACK = {"edge": "piper"}
+DEFAULT_LANG = os.environ.get("DEFAULT_LANG", textproc.SW)  # used when detection is unsure
 
 # ── Flask app ─────────────────────────────────────────────────────────────────
 
@@ -54,49 +44,72 @@ app = Flask(__name__)
 
 @app.get("/health")
 def health():
-    return jsonify({"status": "ok", "loaded_voices": list(_voices.keys())})
+    engines = {}
+    for name, engine in ENGINES.items():
+        ok, detail = engine.available()
+        engines[name] = {"available": ok, "detail": detail}
+    return jsonify({"status": "ok", "default_engine": DEFAULT_ENGINE, "engines": engines})
 
 
 @app.post("/tts")
 def tts():
     data = request.get_json(force=True, silent=True) or {}
 
-    text: str = (data.get("text") or "").strip()
+    text = textproc.clean(data.get("text") or "")
     if not text:
-        return jsonify({"error": "Missing or empty 'text'"}), 400
+        return jsonify({"error": "Nothing speakable in 'text'"}), 400
 
-    voice_name: str = data.get("voice") or DEFAULT_VOICE
+    engine_name = (data.get("engine") or DEFAULT_ENGINE).lower()
+    engine = ENGINES.get(engine_name)
+    if engine is None:
+        return jsonify({"error": f"Unknown engine '{engine_name}'", "engines": list(ENGINES)}), 400
 
-    # Load voice (cached after first call)
+    lang = (data.get("lang") or "auto").lower()
+    if lang not in ("auto", *textproc.LANGS):
+        return jsonify({"error": f"Unknown lang '{lang}' (use auto, sw or en)"}), 400
+
+    segments = textproc.segment(text, lang=lang, default=DEFAULT_LANG)
+
+    started = time.monotonic()
+    fallback_reason = ""
     try:
-        voice = get_voice(voice_name)
-    except FileNotFoundError as exc:
-        return jsonify({"error": str(exc)}), 404
-    except Exception as exc:
-        log.exception("Failed to load voice %s", voice_name)
-        return jsonify({"error": f"Voice load error: {exc}"}), 500
+        audio, mimetype = engine.synthesize(segments)
+    except Exception as exc:  # noqa: BLE001
+        backup = FALLBACK.get(engine_name)
+        if backup is None:
+            log.exception("Synthesis failed (%s)", engine_name)
+            status = 502 if isinstance(exc, EngineError) else 500
+            return jsonify({"error": f"{engine_name}: {exc}"}), status
 
-    # Synthesise to an in-memory WAV buffer (piper-tts 1.4+ API).
-    try:
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wav:
-            voice.synthesize_wav(text, wav)
-        buf.seek(0)
-    except Exception as exc:
-        log.exception("Synthesis failed")
-        return jsonify({"error": f"Synthesis error: {exc}"}), 500
+        fallback_reason = str(exc)
+        log.warning("%s failed (%s), falling back to %s", engine_name, exc, backup)
+        engine_name = backup
+        try:
+            audio, mimetype = ENGINES[backup].synthesize(segments)
+        except Exception as exc2:  # noqa: BLE001
+            log.exception("Fallback synthesis failed (%s)", backup)
+            return jsonify({"error": f"{fallback_reason}; {backup} also failed: {exc2}"}), 500
 
-    log.info("Synthesised %d chars with voice '%s'", len(text), voice_name)
-    return send_file(buf, mimetype="audio/wav", as_attachment=False)
+    log.info(
+        "%s: %d chars, langs=%s, %.2fs",
+        engine_name,
+        len(text),
+        "+".join(s.lang for s in segments),
+        time.monotonic() - started,
+    )
+    resp = send_file(io.BytesIO(audio), mimetype=mimetype, as_attachment=False)
+    resp.headers["X-TTS-Engine"] = engine_name
+    resp.headers["X-TTS-Langs"] = ",".join(s.lang for s in segments)
+    if fallback_reason:
+        # Header values must be one line of plain ASCII.
+        reason = " ".join(fallback_reason.split())[:200]
+        resp.headers["X-TTS-Fallback"] = reason.encode("ascii", "replace").decode()
+    return resp
 
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    # Pre-load the default voice so the first bot message has no warm-up delay
-    try:
-        get_voice(DEFAULT_VOICE)
-    except Exception as exc:
-        log.warning("Could not pre-load default voice '%s': %s", DEFAULT_VOICE, exc)
-
+    # Pre-load Piper voices so the first message has no warm-up delay.
+    ENGINES["piper"].warm_up()
     app.run(host="0.0.0.0", port=8000, threaded=True)
